@@ -316,6 +316,319 @@ def attach_proportional_syllables(word_obj: dict) -> dict:
     return word_obj
 
 
+# ============================================================================
+# ПОСТОБРАБОТКА СУБТИТРОВ: анти-галлюцинации, разбивка строк, предлоги, текст
+# ============================================================================
+
+_HALLUCINATION_PATTERNS = [
+    re.compile(r"dima\s*torzok|дима\s*торзок|торзок", re.IGNORECASE),
+    re.compile(r"субтитр[ыа]?\s+(сделал|создавал|подготовил|предоставил|добавил)", re.IGNORECASE),
+    re.compile(r"редактор\s+субтитров|корректор\s+субтитров", re.IGNORECASE),
+    re.compile(r"подписывайтесь\s+на\s+канал|ставьте\s+лайк", re.IGNORECASE),
+    re.compile(r"продолжение\s+следует\.?$", re.IGNORECASE),
+    re.compile(r"спасибо\s+за\s+просмотр", re.IGNORECASE),
+    re.compile(r"amara\.org|subtitles\s+by|translated\s+by", re.IGNORECASE),
+]
+
+# Предлоги, союзы и служебные частицы (1–2 буквы), которые никогда не оставляем висеть в конце строки
+_SHORT_PREPS_CONJ = {
+    # Русский / Украинский
+    "в", "во", "с", "со", "к", "ко", "о", "об", "у", "и", "а", "но", "да",
+    "не", "ни", "по", "за", "из", "от", "до", "на", "же", "бы", "ли", "то",
+    "ну", "от", "ко", "та", "чи", "зі", "із", "як", "що", "де", "це",
+    # English
+    "a", "an", "to", "in", "on", "of", "at", "by", "or", "as", "if", "no", "so", "up",
+    # Deutsch / Français / Español / Polski
+    "im", "am", "zu", "in", "an", "um", "ab", "de", "du", "la", "le", "et", "en", "un",
+    "el", "al", "lo", "y", "e", "o", "u", "w", "z", "do", "od", "po", "na", "za", "ku",
+}
+
+
+def is_hallucination_line(text: str) -> bool:
+    s = (text or "").strip()
+    if not s:
+        return True
+    return any(pat.search(s) for pat in _HALLUCINATION_PATTERNS)
+
+
+def _strip_word_punct(tok: str) -> str:
+    return re.sub(r"[^\w'-]", "", tok, flags=re.UNICODE).lower()
+
+
+def _is_hanging_prep(word_text: str) -> bool:
+    # Если слово оканчивается на явный конец фразы (. ! ? …) — не переносим
+    if re.search(r"[.!?…]+$", word_text.strip()):
+        return False
+    clean = _strip_word_punct(word_text)
+    if not clean or len(clean) > 2:
+        return False
+    return clean in _SHORT_PREPS_CONJ
+
+
+def _en_int_to_words(n: int) -> list[str]:
+    if n < 0:
+        return ["minus"] + _en_int_to_words(-n)
+    ones = ["zero", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine",
+            "ten", "eleven", "twelve", "thirteen", "fourteen", "fifteen", "sixteen",
+            "seventeen", "eighteen", "nineteen"]
+    tens = ["", "", "twenty", "thirty", "forty", "fifty", "sixty", "seventy", "eighty", "ninety"]
+    if n < 20:
+        return [ones[n]]
+    if n < 100:
+        return [tens[n // 10]] + ([ones[n % 10]] if n % 10 else [])
+    if n < 1000:
+        return [ones[n // 100], "hundred"] + (_en_int_to_words(n % 100) if n % 100 else [])
+    if n < 100000:
+        return _en_int_to_words(n // 1000) + ["thousand"] + (_en_int_to_words(n % 1000) if n % 1000 else [])
+    return [str(n)]
+
+
+def _expand_number_for_display(token: str, use_ru: bool) -> list[str]:
+    core = re.sub(r"^[^\w\-+]+|[^\w]+$", "", token)
+    if not core or not re.fullmatch(r"[+-]?\d+([,.]\d+)?", core):
+        return [token]
+    lead_m = re.match(r"^([^\w\-+]*)", token)
+    trail_m = re.search(r"([^\w]*)$", token)
+    lead = lead_m.group(1) if lead_m else ""
+    trail = trail_m.group(1) if trail_m else ""
+    if use_ru:
+        words = expand_ru_number_token(core)
+    else:
+        m_dec = re.fullmatch(r"([+-]?)(\d+)[,.](\d+)", core)
+        if m_dec:
+            sign, ip, fp = m_dec.groups()
+            words = (["minus"] if sign == "-" else []) + _en_int_to_words(int(ip)) + ["point"]
+            for ch in fp:
+                words.extend(_en_int_to_words(int(ch)))
+        else:
+            words = _en_int_to_words(int(core))
+    if words:
+        words[0] = lead + words[0]
+        words[-1] = words[-1] + trail
+    return words
+
+
+def _rebuild_segment_meta(words: list[dict], seg_id: int) -> dict:
+    return {
+        "id": seg_id,
+        "start": round(words[0]["start"], 3),
+        "end": round(words[-1]["end"], 3),
+        "text": " ".join(w["word"] for w in words),
+        "words": words,
+    }
+
+
+def _rebalance_hanging_prepositions(segments: list[dict]) -> list[dict]:
+    """Гарантирует, что предлоги и союзы (1–2 буквы) никогда не остаются в конце строки."""
+    if len(segments) < 2:
+        return segments
+    segs = [list(s["words"]) for s in segments if s.get("words")]
+    changed = True
+    guard = 0
+    while changed and guard < 20:
+        changed = False
+        guard += 1
+        for i in range(len(segs) - 1):
+            cur = segs[i]
+            nxt = segs[i + 1]
+            if len(cur) < 2 or not nxt:
+                continue
+            gap = nxt[0]["start"] - cur[-1]["end"]
+            if gap > 2.5:
+                continue
+            if _is_hanging_prep(cur[-1]["word"]):
+                moved = cur.pop()
+                nxt.insert(0, moved)
+                changed = True
+    segs = [w for w in segs if w]
+    return [_rebuild_segment_meta(w, i + 1) for i, w in enumerate(segs)]
+
+
+def _regroup_words_by_preset(segments: list[dict], preset: str) -> list[dict]:
+    if preset == "as_heard" or not segments:
+        return _rebalance_hanging_prepositions(segments)
+
+    all_words = [w for s in segments for w in (s.get("words") or [])]
+    if not all_words:
+        return []
+
+    groups = []
+    cur = []
+
+    if preset == "phrase":
+        for idx, w in enumerate(all_words):
+            prev = cur[-1] if cur else None
+            gap = (w["start"] - prev["end"]) if prev else 0.0
+            cur_chars = sum(len(x["word"]) + 1 for x in cur)
+            prev_ends_sent = bool(prev and re.search(r"[.!?…]+$", prev["word"].strip()))
+            # Разрываем на новую фразу по паузе, знаку конца предложения или длине, но не после предлога!
+            should_break = False
+            if cur:
+                if gap >= 0.45:
+                    should_break = True
+                elif prev_ends_sent and not _is_hanging_prep(prev["word"]):
+                    should_break = True
+                elif (len(cur) >= 6 or cur_chars + len(w["word"]) > 36) and not _is_hanging_prep(prev["word"]):
+                    should_break = True
+            if should_break:
+                groups.append(cur)
+                cur = [w]
+            else:
+                cur.append(w)
+        if cur:
+            groups.append(cur)
+    elif preset == "short_1_2":
+        # 1–2 значимых слова на строку + предлоги/союзы приклеиваются к следующему слову
+        sig_count = 0
+        for idx, w in enumerate(all_words):
+            prev = cur[-1] if cur else None
+            gap = (w["start"] - prev["end"]) if prev else 0.0
+            is_prep = _is_hanging_prep(w["word"])
+            prev_is_prep = bool(prev and _is_hanging_prep(prev["word"]))
+            prev_ends_sent = bool(prev and re.search(r"[.!?…]+$", prev["word"].strip()))
+
+            if cur and not prev_is_prep:
+                cur_chars = sum(len(x["word"]) + 1 for x in cur)
+                if gap >= 0.35 or prev_ends_sent:
+                    groups.append(cur)
+                    cur = []
+                    sig_count = 0
+                elif sig_count >= 2:
+                    groups.append(cur)
+                    cur = []
+                    sig_count = 0
+                elif sig_count >= 1 and (cur_chars + len(w["word"]) > 18 or is_prep):
+                    # Если следующее слово — предлог, начинаем с него новую строку (чтобы он прилип к следующему значимому слову!)
+                    groups.append(cur)
+                    cur = []
+                    sig_count = 0
+
+            cur.append(w)
+            if not is_prep:
+                sig_count += 1
+        if cur:
+            groups.append(cur)
+    else:
+        return _rebalance_hanging_prepositions(segments)
+
+    rebuilt = [_rebuild_segment_meta(g, i + 1) for i, g in enumerate(groups) if g]
+    return _rebalance_hanging_prepositions(rebuilt)
+
+
+def _clean_punct_token(text: str, keep_decimal_punct: bool = True) -> str:
+    # Сохраняем запятую/точку внутри чисел (0,01 / 3.14), дефис внутри слов (кто-то) и апостроф (don't)
+    s = text.strip()
+    if keep_decimal_punct and re.fullmatch(r"[^\w\-+]*[+-]?\d+[,.]\d+[^\w]*", s):
+        return re.sub(r"^[^\w\-+]+|[^\w]+$", "", s)
+    # Убираем краевую и внутреннюю пунктуацию, оставляя буквы, цифры, внутренний дефис и апостроф
+    s = re.sub(r"[.,!?;:«»\"()\[\]{}…—–/\\]+", "", s)
+    s = re.sub(r"^-+|-+$", "", s)
+    return s.strip()
+
+
+def postprocess_segments(
+    segments: list[dict],
+    language: str = "ru",
+    line_preset: str = "as_heard",
+    lowercase: bool = False,
+    no_punct: bool = False,
+    numbers_to_words: bool = False,
+) -> list[dict]:
+    """
+    Финальная постобработка субтитров:
+      1. Удаление галлюцинаций Whisper (включая DimaTorzok).
+      2. Преобразование цифр в слова (если numbers_to_words=True).
+      3. Разбивка на строки по пресету (as_heard / phrase / short_1_2) + запрет висячих предлогов.
+      4. Очистка знаков препинания (no_punct) и нижний регистр (lowercase).
+    """
+    # 1. Фильтр галлюцинаций (работаем с глубокой копией, без мутации входа)
+    import copy
+    cleaned_segs = []
+    removed = 0
+    for s in copy.deepcopy(segments):
+        if is_hallucination_line(s.get("text", "")):
+            removed += 1
+            continue
+        cleaned_segs.append(s)
+    if removed:
+        print(f"[Filter] Удалено паразитных строк-галлюцинаций (вкл. DimaTorzok): {removed}")
+    if not cleaned_segs:
+        return []
+
+    full_text = " ".join(s.get("text", "") for s in cleaned_segs)
+    use_ru = (language == "ru") or (language in ("auto", "", None) and bool(re.search(r"[а-яА-ЯёЁ]", full_text)))
+
+    # 2. Преобразование цифр в текст (с пропорциональным делением таймкода и слогов)
+    if numbers_to_words:
+        for s in cleaned_segs:
+            new_words = []
+            for w in s.get("words", []):
+                expanded = _expand_number_for_display(w["word"], use_ru)
+                if len(expanded) == 1 and expanded[0] == w["word"]:
+                    new_words.append(w)
+                else:
+                    s0, e0 = w["start"], w["end"]
+                    dur = max(0.06, e0 - s0)
+                    tot = sum(max(1, len(tok)) for tok in expanded) or 1
+                    cur = s0
+                    for tok in expanded:
+                        span = dur * (max(1, len(tok)) / tot)
+                        nw = {
+                            "word": tok,
+                            "start": round(cur, 3),
+                            "end": round(cur + span, 3),
+                            **({"prob": w["prob"]} if "prob" in w else {}),
+                        }
+                        attach_proportional_syllables(nw)
+                        new_words.append(nw)
+                        cur += span
+                    if new_words:
+                        new_words[-1]["end"] = round(e0, 3)
+            s["words"] = new_words
+            if new_words:
+                s["text"] = " ".join(x["word"] for x in new_words)
+
+    # 3. Разбивка на строки + запрет висячих предлогов
+    grouped = _regroup_words_by_preset(cleaned_segs, line_preset)
+
+    # 4. Очистка пунктуации и нижний регистр
+    final_out = []
+    for s in grouped:
+        out_words = []
+        for w in s["words"]:
+            txt = w["word"]
+            if no_punct:
+                txt = _clean_punct_token(txt, keep_decimal_punct=not numbers_to_words)
+            if lowercase:
+                txt = txt.lower()
+            if not txt:
+                continue
+            nw = dict(w)
+            nw["word"] = txt
+            if nw.get("syllables"):
+                new_sylls = []
+                for sy in nw["syllables"]:
+                    st = sy["text"]
+                    if no_punct:
+                        st = _clean_punct_token(st, keep_decimal_punct=not numbers_to_words)
+                    if lowercase:
+                        st = st.lower()
+                    if st:
+                        new_sylls.append({"text": st, "start": sy["start"], "end": sy["end"]})
+                if new_sylls and "".join(x["text"] for x in new_sylls) == txt:
+                    nw["syllables"] = new_sylls
+                else:
+                    nw.pop("syllables", None)
+                    attach_proportional_syllables(nw)
+            else:
+                attach_proportional_syllables(nw)
+            out_words.append(nw)
+        if out_words:
+            final_out.append(_rebuild_segment_meta(out_words, len(final_out) + 1))
+
+    return final_out
+
+
 def collapse_aligned_words(aligned_words: list[dict], display_tokens: list[str], span_counts: list[int], fallback_start: float, fallback_end: float) -> list[dict]:
     if not aligned_words:
         n = max(1, len(display_tokens))
@@ -964,6 +1277,10 @@ def main():
     p.add_argument("--skip-demucs", action="store_true", help="Пропустить Demucs (входной файл уже является дорожкой вокала)")
     p.add_argument("--force-demucs", action="store_true", help="Пересчитать vocals.wav заново")
     p.add_argument("--no-rms-snap", action="store_true", help="Отключить условный RMS snap (для --engine whisper)")
+    p.add_argument("--line-preset", choices=["as_heard", "phrase", "short_1_2"], default="as_heard", help="Пресет разбивки на строки: as_heard | phrase | short_1_2")
+    p.add_argument("--lowercase", action="store_true", help="Без больших букв (нижний регистр)")
+    p.add_argument("--no-punct", action="store_true", help="Убрать знаки препинания")
+    p.add_argument("--numbers-to-words", action="store_true", help="Преобразовать цифры в текст (слова)")
     p.add_argument("--cache-dir", help="Папка кэша моделей (.models_cache)")
     args = p.parse_args()
 
@@ -996,11 +1313,6 @@ def main():
         model_label = f"draft_whisper_{args.model}"
         engine_used = "draft_whisper"
         anchors = None
-        if args.out_lyrics:
-            out_l = Path(args.out_lyrics)
-            out_l.parent.mkdir(parents=True, exist_ok=True)
-            out_l.write_text("\n".join(s["text"] for s in final_segments) + "\n", encoding="utf-8")
-            print(f"[OK] Черновик текста -> {out_l} ({len(final_segments)} строк)")
     else:
         anchors = load_anchors(Path(args.anchors)) if args.anchors else None
         lyrics_lines = load_lyrics_lines(Path(args.lyrics)) if args.lyrics else None
@@ -1021,6 +1333,21 @@ def main():
             print("[STAGE] align: Построчное выравнивание (Whisper DTW)...")
             final_segments, dt = run_engine_whisper(vocals_path, anchors, args.model, args.language, args.pad, args.threads, args.no_rms_snap)
             model_label = f"whisper_{args.model}"
+
+    final_segments = postprocess_segments(
+        final_segments,
+        language=args.language,
+        line_preset=args.line_preset,
+        lowercase=args.lowercase,
+        no_punct=args.no_punct,
+        numbers_to_words=args.numbers_to_words,
+    )
+
+    if args.draft and args.out_lyrics:
+        out_l = Path(args.out_lyrics)
+        out_l.parent.mkdir(parents=True, exist_ok=True)
+        out_l.write_text("\n".join(s["text"] for s in final_segments) + "\n", encoding="utf-8")
+        print(f"[OK] Черновик текста -> {out_l} ({len(final_segments)} строк)")
 
     total_words = sum(len(s["words"]) for s in final_segments)
     payload = {

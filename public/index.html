@@ -977,10 +977,32 @@
             </div>
           </div>
 
+          <div class="field">
+            <span>РАЗБИВКА СУБТИТРОВ НА СТРОКИ</span>
+            <select id="selStep1Preset" title="Как делить распознанные слова на строки (предлоги 1–2 буквы никогда не остаются в конце строки)">
+              <option value="as_heard" selected>Как слышится (по умолчанию)</option>
+              <option value="phrase">Фраза на строке (по паузам)</option>
+              <option value="short_1_2">1–2 слова с предлогами (клиповый стиль)</option>
+            </select>
+          </div>
+
+          <div style="display:flex;flex-direction:column;gap:2px;padding:6px 8px;background:var(--surface);border:1px solid var(--border)">
+            <label class="check-row" style="padding:2px 0">
+              <input type="checkbox" id="chkLowercase" />
+              <span>Без больших букв</span>
+            </label>
+            <label class="check-row" style="padding:2px 0">
+              <input type="checkbox" id="chkNoPunct" checked />
+              <span>Без знаков препинания</span>
+            </label>
+            <label class="check-row" style="padding:2px 0">
+              <input type="checkbox" id="chkNumbersToWords" checked />
+              <span>Преобразовать цифры в текст</span>
+            </label>
+          </div>
+
           <div class="hint-box">
-            <b>Как работает пайплайн:</b><br />
-            • <b>Поле текста пустое</b> → Demucs выделит чистый вокал, затем локальный Whisper снимет черновик субтитров и загрузит всё в редактор.<br />
-            • <b>Текст вставлен</b> → Demucs + фонемный <b>Meta MMS_FA CTC</b> дадут точность 15–40 мс по словам и слогам сразу.
+            <b>Автоправила:</b> висячие предлоги/союзы (1–2 буквы) всегда переносятся на следующую строку; галлюцинации Whisper (<i>DimaTorzok</i> и др.) вырезаются автоматически.
           </div>
         </div>
 
@@ -2828,6 +2850,10 @@
         model: $('selStep1Model').value,
         isVocals: $('chkIsVocals').checked ? '1' : '0',
         mode: modeOverride,
+        linePreset: $('selStep1Preset').value,
+        lowercase: $('chkLowercase').checked ? '1' : '0',
+        noPunct: $('chkNoPunct').checked ? '1' : '0',
+        numbersToWords: $('chkNumbersToWords').checked ? '1' : '0',
       });
       const headers = { 'Content-Type': 'application/octet-stream' };
       const lyr = $('edStep1Lyrics').value.trim();
@@ -2860,7 +2886,14 @@
       const r = await fetch(`/api/jobs/${step1.jobId}/realign`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ lyrics, language: $('selStep1Lang').value }),
+        body: JSON.stringify({
+          lyrics,
+          language: $('selStep1Lang').value,
+          linePreset: $('selStep1Preset').value,
+          lowercase: $('chkLowercase').checked,
+          noPunct: $('chkNoPunct').checked,
+          numbersToWords: $('chkNumbersToWords').checked,
+        }),
       });
       const data = await r.json();
       if (!r.ok) throw new Error(data.error || ('HTTP ' + r.status));

@@ -41,8 +41,12 @@ NS Subtitle Transcriber CLI v1.0 (100% локально на CPU)
   --skip-demucs        Входной файл уже вокал — пропустить Demucs
   --demucs-only        Только выделить vocals.wav
   --force-demucs       Пересчитать vocals.wav заново
-  --language <код>     Язык: ru (по умолч.), en, auto
+  --language <код>     Язык: ru (по умолч.), en, de, fr, es, auto
   --model <имя>        Модель Whisper для черновика: turbo (по умолч.), medium, small
+  --line-preset <тип>  Разбивка строк: as_heard (по умолч.) | phrase | short_1_2
+  --lowercase          Без больших букв (по умолчанию выкл)
+  --keep-punct         Оставить знаки препинания (по умолчанию убираются)
+  --keep-numbers       Оставить цифры цифрами (по умолчанию преобразуются в слова)
 `);
 }
 
@@ -101,10 +105,14 @@ const pyArgs = [
   '--cache-dir', cacheDir,
   '--language', getFlag('--language', 'ru'),
   '--model', getFlag('--model', 'turbo'),
+  '--line-preset', getFlag('--line-preset', 'as_heard'),
 ];
 
 if (hasFlag('--skip-demucs')) pyArgs.push('--skip-demucs');
 if (hasFlag('--force-demucs')) pyArgs.push('--force-demucs');
+if (hasFlag('--lowercase')) pyArgs.push('--lowercase');
+if (!hasFlag('--keep-punct')) pyArgs.push('--no-punct');
+if (!hasFlag('--keep-numbers')) pyArgs.push('--numbers-to-words');
 
 const lyricsIn = getFlag('--lyrics');
 if (hasFlag('--demucs-only')) {

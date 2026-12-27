@@ -265,6 +265,10 @@ const server = http.createServer(async (req, res) => {
       let model = 'turbo';
       let isVocals = false;
       let mode = 'auto'; // 'auto' | 'draft' | 'ctc' | 'demucs_only'
+      let linePreset = 'as_heard';
+      let lowercase = false;
+      let noPunct = true;
+      let numbersToWords = true;
 
       if (ct.includes('application/json')) {
         const raw = await readBodyBuffer(req);
@@ -277,6 +281,10 @@ const server = http.createServer(async (req, res) => {
         model = String(body.model || 'turbo');
         isVocals = Boolean(body.isVocals);
         mode = String(body.mode || 'auto');
+        linePreset = String(body.linePreset || 'as_heard');
+        lowercase = Boolean(body.lowercase);
+        noPunct = body.noPunct !== undefined ? Boolean(body.noPunct) : true;
+        numbersToWords = body.numbersToWords !== undefined ? Boolean(body.numbersToWords) : true;
       } else {
         audioBuf = await readBodyBuffer(req);
         if (!audioBuf.length) return sendJson(res, 400, { error: 'Пустой аудиофайл' });
@@ -285,6 +293,10 @@ const server = http.createServer(async (req, res) => {
         model = urlObj.searchParams.get('model') || 'turbo';
         isVocals = urlObj.searchParams.get('isVocals') === '1';
         mode = urlObj.searchParams.get('mode') || 'auto';
+        linePreset = urlObj.searchParams.get('linePreset') || 'as_heard';
+        lowercase = urlObj.searchParams.get('lowercase') === '1';
+        noPunct = urlObj.searchParams.get('noPunct') !== '0';
+        numbersToWords = urlObj.searchParams.get('numbersToWords') !== '0';
         const lyricsB64 = req.headers['x-lyrics-base64'];
         if (lyricsB64) {
           lyrics = Buffer.from(String(lyricsB64), 'base64').toString('utf8').trim();
@@ -317,9 +329,13 @@ const server = http.createServer(async (req, res) => {
         '--cache-dir', ENV_INFO.cacheDir,
         '--language', language,
         '--model', model,
+        '--line-preset', ['as_heard', 'phrase', 'short_1_2'].includes(linePreset) ? linePreset : 'as_heard',
       ];
 
       if (isVocals) pyArgs.push('--skip-demucs');
+      if (lowercase) pyArgs.push('--lowercase');
+      if (noPunct) pyArgs.push('--no-punct');
+      if (numbersToWords) pyArgs.push('--numbers-to-words');
 
       if (effectiveMode === 'demucs_only') {
         pyArgs.push('--demucs-only');
@@ -364,6 +380,10 @@ const server = http.createServer(async (req, res) => {
       const body = JSON.parse(raw.toString('utf8'));
       const lyrics = String(body.lyrics || '').trim();
       const language = String(body.language || job.language || 'ru');
+      const linePreset = ['as_heard', 'phrase', 'short_1_2'].includes(body.linePreset) ? body.linePreset : 'as_heard';
+      const lowercase = Boolean(body.lowercase);
+      const noPunct = body.noPunct !== undefined ? Boolean(body.noPunct) : true;
+      const numbersToWords = body.numbersToWords !== undefined ? Boolean(body.numbersToWords) : true;
       if (!lyrics) return sendJson(res, 400, { error: 'Текст песни пуст' });
 
       const vocalsPath = path.join(job.dir, 'vocals.wav');
@@ -391,9 +411,13 @@ const server = http.createServer(async (req, res) => {
         '--engine', 'ctc',
         '--lyrics', lyricsPath,
         '--language', language,
+        '--line-preset', linePreset,
         '--out-words', wordsPath,
         '--out-srt', srtPath,
       ];
+      if (lowercase) pyArgs.push('--lowercase');
+      if (noPunct) pyArgs.push('--no-punct');
+      if (numbersToWords) pyArgs.push('--numbers-to-words');
       spawnAlignProcess(job, pyArgs);
       return sendJson(res, 200, jobPublicView(job));
     }
