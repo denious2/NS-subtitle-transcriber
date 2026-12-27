@@ -1,0 +1,19 @@
+# Python venv & локальный кэш моделей (весят ~2.8 ГБ, в git не идут)
+.venv_audio/
+.models_cache/
+**/__pycache__/
+**/*.pyc
+
+# Временные рабочие сессии Web UI и пользовательские аудио
+workspace/
+out/
+*.wav
+*.mp3
+*.flac
+*.m4a
+*.ogg
+
+# Системные и IDE файлы
+.DS_Store
+Thumbs.db
+node_modules/
