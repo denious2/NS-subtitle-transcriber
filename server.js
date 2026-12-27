@@ -348,6 +348,15 @@ const server = http.createServer(async (req, res) => {
         pyArgs.push('--draft', '--out-lyrics', lyricsPath, '--out-words', wordsPath, '--out-srt', srtPath);
       }
 
+      const optsSummary = [
+        `режим: ${effectiveMode.toUpperCase()}`,
+        `пресет: ${linePreset}`,
+        isVocals ? 'готовый вокал' : 'Demucs',
+        lowercase ? 'lowercase' : null,
+        noPunct ? 'без знаков' : 'со знаками',
+        numbersToWords ? 'цифры→текст' : 'цифры как есть',
+      ].filter(Boolean).join(', ');
+
       const job = {
         id: jobId,
         dir: jobDir,
@@ -360,7 +369,7 @@ const server = http.createServer(async (req, res) => {
         stage: 'queued',
         stageText: 'Запуск обработки...',
         error: null,
-        logs: [`▶ Задача #${jobId}: ${filename} (режим: ${effectiveMode.toUpperCase()}${isVocals ? ', готовый вокал' : ''})`],
+        logs: [`▶ Задача #${jobId}: ${filename} (${optsSummary})`],
         files: {},
         _proc: null,
       };
@@ -485,7 +494,21 @@ const server = http.createServer(async (req, res) => {
   }
 });
 
-// Автовыбор свободного порта (как в NS-Broken-Robot)
+// Автовыбор свободного порта (как в NS-Broken-Robot) + опциональное --open на фактическом порту
+const shouldOpenBrowser = process.argv.includes('--open');
+
+function openBrowserUrl(url) {
+  try {
+    if (process.platform === 'win32') {
+      spawn('cmd', ['/c', 'start', '', url], { detached: true, stdio: 'ignore' }).unref();
+    } else if (process.platform === 'darwin') {
+      spawn('open', [url], { detached: true, stdio: 'ignore' }).unref();
+    } else {
+      spawn('xdg-open', [url], { detached: true, stdio: 'ignore' }).unref();
+    }
+  } catch (_) {}
+}
+
 function startListening(port, retries = 15) {
   server.once('error', (err) => {
     if (err.code === 'EADDRINUSE' && retries > 0) {
@@ -497,15 +520,17 @@ function startListening(port, retries = 15) {
   });
   server.listen(port, '127.0.0.1', () => {
     const addr = server.address();
+    const url = `http://127.0.0.1:${addr.port}/`;
     console.log('');
     console.log('==============================================================');
-    console.log(`  NS SUBTITLE TRANSCRIBER STUDIO v1.0`);
-    console.log(`  Web UI:  http://127.0.0.1:${addr.port}/`);
+    console.log(`  NS SUBTITLE TRANSCRIBER STUDIO v1.1`);
+    console.log(`  Web UI:  ${url}`);
     console.log(`  Python:  ${ENV_INFO.pythonBin || 'НЕ НАЙДЕН (запусти setup-python.bat)'}`);
     console.log(`  Cache:   ${ENV_INFO.cacheDir}`);
     console.log(`  FFmpeg:  ${ENV_INFO.hasFfmpeg ? 'OK' : 'не найден (нужен для mp3/m4a)'}`);
     console.log('==============================================================');
     console.log('');
+    if (shouldOpenBrowser) openBrowserUrl(url);
   });
 }
 

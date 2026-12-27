@@ -6,10 +6,9 @@ set "PORT=3060"
 if not "%~1"=="" set "PORT=%~1"
 
 title NS Subtitle Transcriber Studio (Port %PORT%)
-echo Starting NS Subtitle Transcriber Studio on http://127.0.0.1:%PORT%/ ...
+echo Starting NS Subtitle Transcriber Studio ...
 
-start "" cmd /c "timeout /t 1 /nobreak >nul & start http://127.0.0.1:%PORT%/"
-node server.js --port %PORT%
+node server.js --port %PORT% --open
 
 if errorlevel 1 (
   echo.
