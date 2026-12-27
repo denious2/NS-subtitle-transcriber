@@ -950,11 +950,21 @@
 
           <div class="opts-row">
             <div class="field">
-              <span>ЯЗЫК ВОКАЛА</span>
-              <select id="selStep1Lang">
-                <option value="ru" selected>ru — Русский</option>
+              <span>ЯЗЫК (ДЛЯ WHISPER; CTC — МУЛЬТИ)</span>
+              <select id="selStep1Lang" title="Основной язык вокала для черновика Whisper. Фонемный CTC автоматически понимает смешанные строки (RU+EN+DE+FR+...).">
+                <option value="auto">auto — Автоопределение</option>
+                <option value="ru" selected>ru — Русский (и RU+EN)</option>
                 <option value="en">en — English</option>
-                <option value="auto">auto — Авто (Whisper)</option>
+                <option value="de">de — Deutsch</option>
+                <option value="fr">fr — Français</option>
+                <option value="es">es — Español</option>
+                <option value="it">it — Italiano</option>
+                <option value="pt">pt — Português</option>
+                <option value="pl">pl — Polski</option>
+                <option value="uk">uk — Українська</option>
+                <option value="tr">tr — Türkçe</option>
+                <option value="ja">ja — 日本語</option>
+                <option value="ko">ko — 한국어</option>
               </select>
             </div>
             <div class="field">
@@ -1021,14 +1031,21 @@
 (() => {
   'use strict';
 
-  // === РУССКОЕ/АНГЛИЙСКОЕ АВТО-СЛОГОДЕЛЕНИЕ ===
-  const VOWELS = new Set('аеёиоуыэюяАЕЁИОУЫЭЮЯaeiouyAEIOUY'.split(''));
+  // === МУЛЬТИЯЗЫЧНОЕ АВТО-СЛОГОДЕЛЕНИЕ (RU/UK/EN/DE/FR/ES/PL/...) ===
+  const VOWELS = new Set('аеёиоуыэюяіїєaeiouyæœøı'.split(''));
   const SONOR = new Set('ьъйрлмнЬЪЙРЛМН'.split(''));
+
+  function isVowelChar(ch) {
+    const low = ch.toLowerCase();
+    if (VOWELS.has(low)) return true;
+    const base = low.normalize ? low.normalize('NFKD')[0] : low;
+    return VOWELS.has(base);
+  }
 
   function splitWordToSyllables(word) {
     const str = String(word || '');
     const vIdx = [];
-    for (let i = 0; i < str.length; i++) if (VOWELS.has(str[i])) vIdx.push(i);
+    for (let i = 0; i < str.length; i++) if (isVowelChar(str[i])) vIdx.push(i);
     if (vIdx.length <= 1) return [str];
     const cuts = [0];
     for (let k = 0; k < vIdx.length - 1; k++) {
