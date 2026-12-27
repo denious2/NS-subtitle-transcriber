@@ -1,6 +1,6 @@
 {
   "name": "ns-subtitle-transcriber",
-  "version": "1.0.0",
+  "version": "1.2.0",
   "description": "Локальная студия автоматической транскрибации вокала (Demucs + Whisper / Meta MMS_FA CTC) и точного редактора субтитров по словам и слогам (Web UI + CLI)",
   "private": true,
   "type": "module",

@@ -28,7 +28,7 @@ const hasFlag = (name) => args.includes(name);
 
 function printHelp() {
   console.log(`
-NS Subtitle Transcriber CLI v1.0 (100% локально на CPU)
+NS Subtitle Transcriber CLI v1.2 (100% локально на CPU)
 
 Использование:
   node cli.js --audio <файл.mp3|.wav> [флаги]

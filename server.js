@@ -245,7 +245,7 @@ const server = http.createServer(async (req, res) => {
       return sendJson(res, 200, {
         ok: true,
         serverMode: true,
-        version: '1.0.0',
+        version: '1.2.0',
         pythonReady: Boolean(envNow.pythonBin),
         pythonBin: envNow.pythonBin,
         cacheDir: envNow.cacheDir,
@@ -523,7 +523,7 @@ function startListening(port, retries = 15) {
     const url = `http://127.0.0.1:${addr.port}/`;
     console.log('');
     console.log('==============================================================');
-    console.log(`  NS SUBTITLE TRANSCRIBER STUDIO v1.1`);
+    console.log(`  NS SUBTITLE TRANSCRIBER STUDIO v1.2`);
     console.log(`  Web UI:  ${url}`);
     console.log(`  Python:  ${ENV_INFO.pythonBin || 'НЕ НАЙДЕН (запусти setup-python.bat)'}`);
     console.log(`  Cache:   ${ENV_INFO.cacheDir}`);
